@@ -1,0 +1,9 @@
+{
+  "key.categories.symbiotemod": "Symbiote Mod",
+  "key.symbiotemod.surge": "Symbiote Surge (Dönüşüm)",
+  "key.symbiotemod.strike": "Symbiote Strike (Delici Dokunaç)",
+  "key.symbiotemod.grab": "Symbiote Grab (Yakalama)",
+  "key.symbiotemod.slam": "Symbiote Slam (Alan Darbesi)",
+  "symbiotemod.message.surge_on": "Symbiote Surge Aktif!",
+  "symbiotemod.message.surge_off": "Normal Forma Dönüldü"
+}

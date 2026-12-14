@@ -1,0 +1,9 @@
+{
+  "key.categories.symbiotemod": "Symbiote Mod",
+  "key.symbiotemod.surge": "Symbiote Surge (Transform)",
+  "key.symbiotemod.strike": "Symbiote Strike (Multi-Tentacle)",
+  "key.symbiotemod.grab": "Symbiote Grab (Hoist & Fling)",
+  "key.symbiotemod.slam": "Symbiote Slam (Ground Impact)",
+  "symbiotemod.message.surge_on": "Symbiote Surge Activated",
+  "symbiotemod.message.surge_off": "Symbiote Retracted"
+}

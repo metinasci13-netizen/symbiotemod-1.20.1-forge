@@ -34,6 +34,7 @@ public class SymbioteAbilityHandler {
             data.setSymbioteActive(next);
             data.setCurrentAction(SymbioteAction.SURGE, SymbioteAction.SURGE.durationTicks);
             data.setGrabbedEntityId(-1);
+            data.clearYankEntityIds();
 
             applyAttributes(player);
             syncToTracking(player);
@@ -80,14 +81,18 @@ public class SymbioteAbilityHandler {
     public static void triggerAbility(ServerPlayer player, SymbioteAction requested) {
         player.getCapability(SymbioteProvider.SYMBIOTE_CAP).ifPresent(data -> {
             if (!data.isSymbioteActive() && requested != SymbioteAction.SURGE) {
+                player.displayClientMessage(Component.translatable("symbiotemod.message.need_surge"), true);
                 return;
             }
 
             switch (requested) {
                 case COMBO_1, COMBO_2, COMBO_3 -> handleComboPunch(player, data);
+                case PUNCH_HEAVY -> handleHeavyPunch(player, data);
                 case STRIKE -> handleStrike(player, data);
                 case GRAB -> handleGrabStart(player, data);
                 case SLAM -> handleSlamStart(player, data);
+                case YANK -> handleYankStart(player, data);
+                case TEMPEST -> handleTempest(player, data);
                 default -> {}
             }
 
@@ -104,7 +109,7 @@ public class SymbioteAbilityHandler {
         };
 
         data.setComboStep(nextStep);
-        data.setComboWindowTicks(22);
+        data.setComboWindowTicks(32);
         data.setCurrentAction(comboAction, comboAction.durationTicks);
 
         ServerLevel level = player.serverLevel();
@@ -128,8 +133,33 @@ public class SymbioteAbilityHandler {
             SoundSource.PLAYERS, 0.85F, nextStep == 3 ? 0.75F : 1.15F);
     }
 
+    private static void handleHeavyPunch(ServerPlayer player, SymbioteData data) {
+        if (data.getActionTicksRemaining() > 5) return;
+        data.setCurrentAction(SymbioteAction.PUNCH_HEAVY, SymbioteAction.PUNCH_HEAVY.durationTicks);
+
+        ServerLevel level = player.serverLevel();
+        Vec3 look = player.getLookAngle().normalize();
+        Vec3 start = player.getEyePosition();
+
+        for (double d = 1.2; d <= 5.5; d += 0.9) {
+            Vec3 pt = start.add(look.scale(d));
+            level.sendParticles(ParticleTypes.SQUID_INK, pt.x, pt.y, pt.z, 10, 0.45, 0.45, 0.45, 0.08);
+        }
+
+        AABB ramBox = new AABB(start, start.add(look.scale(5.5))).inflate(1.65);
+        List<LivingEntity> targets = level.getEntitiesOfClass(LivingEntity.class, ramBox, e -> e != player && e.isAlive());
+        for (LivingEntity target : targets) {
+            target.hurt(player.damageSources().playerAttack(player), 16.0F);
+            target.push(look.x * 2.0, 0.48, look.z * 2.0);
+            target.hurtMarked = true;
+            level.sendParticles(ParticleTypes.SQUID_INK, target.getX(), target.getY() + 1.0, target.getZ(), 18, 0.4, 0.45, 0.4, 0.12);
+        }
+
+        level.playSound(null, player.blockPosition(), SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 0.85F, 0.72F);
+    }
+
     private static void handleStrike(ServerPlayer player, SymbioteData data) {
-        if (data.getActionTicksRemaining() > 3) return;
+        if (data.getActionTicksRemaining() > 4) return;
         data.setCurrentAction(SymbioteAction.STRIKE, SymbioteAction.STRIKE.durationTicks);
 
         ServerLevel level = player.serverLevel();
@@ -153,7 +183,7 @@ public class SymbioteAbilityHandler {
     }
 
     private static void handleGrabStart(ServerPlayer player, SymbioteData data) {
-        if (data.getActionTicksRemaining() > 4) return;
+        if (data.getActionTicksRemaining() > 5) return;
 
         ServerLevel level = player.serverLevel();
         Vec3 look = player.getLookAngle().normalize();
@@ -171,7 +201,7 @@ public class SymbioteAbilityHandler {
     }
 
     private static void handleSlamStart(ServerPlayer player, SymbioteData data) {
-        if (data.getActionTicksRemaining() > 4) return;
+        if (data.getActionTicksRemaining() > 5) return;
         data.setCurrentAction(SymbioteAction.SLAM, SymbioteAction.SLAM.durationTicks);
         data.setSlamPending(true);
         data.setSlamLeftGround(!player.onGround());
@@ -184,6 +214,47 @@ public class SymbioteAbilityHandler {
         player.serverLevel().playSound(null, player.blockPosition(), SoundEvents.ENDER_DRAGON_FLAP, SoundSource.PLAYERS, 0.8F, 0.7F);
     }
 
+    private static void handleYankStart(ServerPlayer player, SymbioteData data) {
+        if (data.getActionTicksRemaining() > 5) return;
+
+        ServerLevel level = player.serverLevel();
+        Vec3 look = player.getLookAngle().normalize();
+        Vec3 start = player.getEyePosition();
+        AABB searchBox = new AABB(start, start.add(look.scale(8.5))).inflate(2.8);
+
+        List<LivingEntity> found = level.getEntitiesOfClass(LivingEntity.class, searchBox, e -> e != player && e.isAlive())
+            .stream()
+            .sorted(Comparator.comparingDouble(e -> e.distanceToSqr(player)))
+            .limit(4)
+            .toList();
+
+        data.clearYankEntityIds();
+        for (LivingEntity e : found) {
+            data.getYankEntityIds().add(e.getId());
+        }
+        data.setGrabbedEntityId(found.isEmpty() ? -1 : found.get(0).getId());
+        data.setCurrentAction(SymbioteAction.YANK, SymbioteAction.YANK.durationTicks);
+        level.playSound(null, player.blockPosition(), SoundEvents.WARDEN_ROAR, SoundSource.PLAYERS, 0.9F, 0.85F);
+    }
+
+    private static void handleTempest(ServerPlayer player, SymbioteData data) {
+        if (data.getActionTicksRemaining() > 5) return;
+        data.setCurrentAction(SymbioteAction.TEMPEST, SymbioteAction.TEMPEST.durationTicks);
+
+        ServerLevel level = player.serverLevel();
+        AABB aoe = player.getBoundingBox().inflate(6.0, 2.8, 6.0);
+        List<LivingEntity> targets = level.getEntitiesOfClass(LivingEntity.class, aoe, e -> e != player && e.isAlive());
+        for (LivingEntity target : targets) {
+            Vec3 away = target.position().subtract(player.position());
+            Vec3 dir = away.lengthSqr() > 1e-4 ? away.multiply(1, 0, 1).normalize() : new Vec3(0, 0, 1);
+            target.hurt(player.damageSources().playerAttack(player), 15.0F);
+            target.push(dir.x * 1.85, 0.78, dir.z * 1.85);
+            target.hurtMarked = true;
+        }
+        level.sendParticles(ParticleTypes.SQUID_INK, player.getX(), player.getY() + 1.0, player.getZ(), 52, 2.5, 0.9, 2.5, 0.2);
+        level.playSound(null, player.blockPosition(), SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.05F, 0.62F);
+    }
+
     public static void tickPlayer(ServerPlayer player) {
         player.getCapability(SymbioteProvider.SYMBIOTE_CAP).ifPresent(data -> {
             boolean stateChanged = false;
@@ -194,15 +265,13 @@ public class SymbioteAbilityHandler {
                 if (target instanceof LivingEntity living && living.isAlive()) {
                     int rem = data.getActionTicksRemaining();
                     Vec3 look = player.getLookAngle().normalize();
-                    if (rem > 9) {
-                        // Hold & hoist enemy up in front of player
-                        double liftProgress = Math.min(1.0, (SymbioteAction.GRAB.durationTicks - rem) / 8.0);
-                        Vec3 holdPos = player.position().add(look.x * 2.8, 1.8 * liftProgress + 0.4, look.z * 2.8);
+                    if (rem > 12) {
+                        double liftProgress = Math.min(1.0, (SymbioteAction.GRAB.durationTicks - rem) / 12.0);
+                        Vec3 holdPos = player.position().add(look.x * 2.8, 1.95 * liftProgress + 0.4, look.z * 2.8);
                         living.teleportTo(holdPos.x, holdPos.y, holdPos.z);
                         living.setDeltaMovement(Vec3.ZERO);
                         living.fallDistance = 0;
-                    } else if (rem == 9) {
-                        // Fling / slam enemy forward!
+                    } else if (rem == 12) {
                         living.hurt(player.damageSources().playerAttack(player), 10.0F);
                         living.setDeltaMovement(look.x * 1.9, 0.55, look.z * 1.9);
                         living.hurtMarked = true;
@@ -217,10 +286,50 @@ public class SymbioteAbilityHandler {
                 }
             }
 
+            if (data.getCurrentAction() == SymbioteAction.YANK && !data.getYankEntityIds().isEmpty()) {
+                int rem = data.getActionTicksRemaining();
+                Vec3 look = player.getLookAngle().multiply(1, 0, 1);
+                if (look.lengthSqr() > 1e-4) look = look.normalize();
+                else look = new Vec3(0, 0, 1);
+                Vec3 right = new Vec3(-look.z, 0, look.x);
+                int count = data.getYankEntityIds().size();
+
+                if (rem > 11) {
+                    double liftProgress = Math.min(1.0, (SymbioteAction.YANK.durationTicks - rem) / 14.0);
+                    for (int i = 0; i < count; i++) {
+                        Entity target = player.serverLevel().getEntity(data.getYankEntityIds().get(i));
+                        if (target instanceof LivingEntity living && living.isAlive()) {
+                            double lat = (i - (count - 1) * 0.5) * 1.35;
+                            Vec3 holdPos = player.position()
+                                .add(look.scale(2.3))
+                                .add(right.scale(lat))
+                                .add(0, 2.75 * liftProgress + 0.35, 0);
+                            living.teleportTo(holdPos.x, holdPos.y, holdPos.z);
+                            living.setDeltaMovement(Vec3.ZERO);
+                            living.fallDistance = 0;
+                        }
+                    }
+                } else if (rem == 11) {
+                    for (int id : data.getYankEntityIds()) {
+                        Entity target = player.serverLevel().getEntity(id);
+                        if (target instanceof LivingEntity living && living.isAlive()) {
+                            living.hurt(player.damageSources().playerAttack(player), 16.0F);
+                            living.setDeltaMovement(look.x * 0.35, -1.65, look.z * 0.35);
+                            living.hurtMarked = true;
+                            player.serverLevel().sendParticles(ParticleTypes.SQUID_INK, living.getX(), living.getY() + 0.5, living.getZ(), 24, 0.5, 0.4, 0.5, 0.16);
+                        }
+                    }
+                    player.serverLevel().playSound(null, player.blockPosition(), SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.0F, 0.7F);
+                    data.clearYankEntityIds();
+                    data.setGrabbedEntityId(-1);
+                    stateChanged = true;
+                }
+            }
+
             if (data.isSlamPending()) {
                 if (!player.onGround()) {
                     data.setSlamLeftGround(true);
-                } else if (data.isSlamLeftGround() || data.getActionTicksRemaining() <= 9) {
+                } else if (data.isSlamLeftGround() || data.getActionTicksRemaining() <= 13) {
                     executeSlamImpact(player, data);
                     stateChanged = true;
                 }
@@ -230,6 +339,7 @@ public class SymbioteAbilityHandler {
                 data.decrementActionTick();
                 if (data.getActionTicksRemaining() == 0) {
                     data.setGrabbedEntityId(-1);
+                    data.clearYankEntityIds();
                     stateChanged = true;
                 }
             }

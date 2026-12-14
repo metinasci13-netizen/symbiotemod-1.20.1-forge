@@ -91,7 +91,13 @@ public class SymbiotePlayerRenderer extends GeoObjectRenderer<SymbioteAnimatable
         float alpha
     ) {
         String name = bone.getName();
-        if (!isReRender && ("torso".equals(name) || "right_elbow".equals(name) || "left_elbow".equals(name))) {
+        if (!isReRender && (
+            "torso".equals(name)
+            || "right_shoulder".equals(name)
+            || "left_shoulder".equals(name)
+            || "right_elbow".equals(name)
+            || "left_elbow".equals(name)
+        )) {
             poseStack.pushPose();
             RenderUtils.prepMatrixForBone(poseStack, bone);
             Matrix4f poseState = new Matrix4f(poseStack.last().pose());

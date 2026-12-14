@@ -4,6 +4,7 @@ import com.symbiote.mod.capability.SymbioteData;
 import com.symbiote.mod.capability.SymbioteProvider;
 import com.symbiote.mod.network.ModNetworking;
 import com.symbiote.mod.server.SymbioteAbilityHandler;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -73,6 +74,7 @@ public class SymbioteMod {
         if (event.getEntity() instanceof ServerPlayer sp) {
             SymbioteAbilityHandler.applyAttributes(sp);
             SymbioteAbilityHandler.syncToTracking(sp);
+            sp.displayClientMessage(Component.translatable("symbiotemod.message.loaded"), false);
         }
     }
 

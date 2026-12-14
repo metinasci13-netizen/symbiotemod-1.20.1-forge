@@ -2,6 +2,9 @@ package com.symbiote.mod.capability;
 
 import net.minecraft.nbt.CompoundTag;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class SymbioteData {
     private boolean symbioteActive = false;
     private SymbioteAction currentAction = SymbioteAction.NONE;
@@ -9,6 +12,7 @@ public class SymbioteData {
     private int comboStep = 0;
     private int comboWindowTicks = 0;
     private int grabbedEntityId = -1;
+    private final List<Integer> yankEntityIds = new ArrayList<>(4);
     private boolean slamPending = false;
     private boolean slamLeftGround = false;
 
@@ -73,6 +77,14 @@ public class SymbioteData {
 
     public void setGrabbedEntityId(int grabbedEntityId) {
         this.grabbedEntityId = grabbedEntityId;
+    }
+
+    public List<Integer> getYankEntityIds() {
+        return yankEntityIds;
+    }
+
+    public void clearYankEntityIds() {
+        this.yankEntityIds.clear();
     }
 
     public boolean isSlamPending() {

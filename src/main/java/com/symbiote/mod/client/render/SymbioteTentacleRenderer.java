@@ -2,13 +2,17 @@ package com.symbiote.mod.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.math.Axis;
 import com.symbiote.mod.SymbioteMod;
 import com.symbiote.mod.capability.SymbioteAction;
+import com.symbiote.mod.client.ClientSymbioteState;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.player.Player;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -17,17 +21,20 @@ import org.joml.Vector3f;
 import java.util.Map;
 
 /**
- * Procedural Cubic Bezier + Parallel-Transport Tentacle Renderer using PoseStack & VertexConsumer.
- * Mathematically mirrors the live 3D Three.js preview algorithm.
+ * Procedural Cubic Bezier + Parallel-Transport Tentacle & 1st-Person Symbiote Arm Renderer.
+ * Supports multi-strand helical braiding, muscular ribbing, shoulder-to-hand arm wraps,
+ * forward tip swells, and both 3rd-person and 1st-person camera visibility.
  */
 public class SymbioteTentacleRenderer {
     private static final ResourceLocation TENTACLE_TEX =
         new ResourceLocation(SymbioteMod.MOD_ID, "textures/entity/symbiote_tentacle.png");
+    private static final ResourceLocation SYMBIOTE_TEX =
+        new ResourceLocation(SymbioteMod.MOD_ID, "textures/entity/symbiote_player.png");
 
-    private static final int SEGMENTS = 18;
-    private static final int RADIAL = 6;
+    private static final int SEGMENTS = 24;
+    private static final int RADIAL = 8;
 
-    // Reusable scratch vectors (Zero GC per frame)
+    // Reusable scratch vectors for Bezier ring extrusion (Zero GC per frame)
     private static final Vector3f PT = new Vector3f();
     private static final Vector3f TAN = new Vector3f();
     private static final Vector3f PREV_TAN = new Vector3f();
@@ -38,12 +45,26 @@ public class SymbioteTentacleRenderer {
     private static final Vector3f FALLBACK_UP = new Vector3f(0, 1, 0);
     private static final Vector3f FALLBACK_RIGHT = new Vector3f(1, 0, 0);
 
+    // Scratch vectors for arm-wrap & choreography helpers
+    private static final Vector3f WA = new Vector3f();
+    private static final Vector3f WB = new Vector3f();
+    private static final Vector3f WC = new Vector3f();
+
     private static final float[] RING_X = new float[(SEGMENTS + 1) * RADIAL];
     private static final float[] RING_Y = new float[(SEGMENTS + 1) * RADIAL];
     private static final float[] RING_Z = new float[(SEGMENTS + 1) * RADIAL];
     private static final float[] RING_NX = new float[(SEGMENTS + 1) * RADIAL];
     private static final float[] RING_NY = new float[(SEGMENTS + 1) * RADIAL];
     private static final float[] RING_NZ = new float[(SEGMENTS + 1) * RADIAL];
+
+    private static float smoothstep(float edge0, float edge1, float x) {
+        float t = Mth.clamp((x - edge0) / (edge1 - edge0), 0.0F, 1.0F);
+        return t * t * (3.0F - 2.0F * t);
+    }
+
+    // =========================================================================
+    // 3RD-PERSON WORLD / ENTITY MODEL RENDERING (Model faces -Z, right is -X)
+    // =========================================================================
 
     public static void render(
         PoseStack poseStack,
@@ -63,98 +84,785 @@ public class SymbioteTentacleRenderer {
         Matrix4f poseMat = poseStack.last().pose();
         Matrix3f normalMat = poseStack.last().normal();
 
-        Vector3f rElbow = getBoneAnchor(boneMatrices, "right_elbow", -0.375F, 0.94F, 0.0F, new Vector3f(-0.375F, 0.94F, -0.04F));
-        Vector3f lElbow = getBoneAnchor(boneMatrices, "left_elbow", 0.375F, 0.94F, 0.0F, new Vector3f(0.375F, 0.94F, -0.04F));
-        Vector3f rFist = getBoneAnchor(boneMatrices, "right_elbow", -0.375F, 0.76F, 0.0F, new Vector3f(-0.375F, 0.76F, -0.05F));
-        Vector3f lFist = getBoneAnchor(boneMatrices, "left_elbow", 0.375F, 0.76F, 0.0F, new Vector3f(0.375F, 0.76F, -0.05F));
-        Vector3f chest = getBoneAnchor(boneMatrices, "torso", 0.0F, 1.25F, -0.14F, new Vector3f(0.0F, 1.25F, -0.14F));
-        Vector3f backR = getBoneAnchor(boneMatrices, "torso", -0.16F, 1.38F, 0.14F, new Vector3f(-0.16F, 1.38F, 0.14F));
-        Vector3f backL = getBoneAnchor(boneMatrices, "torso", 0.16F, 1.38F, 0.14F, new Vector3f(0.16F, 1.38F, 0.14F));
+        Vector3f rShoulder = getBoneAnchor(boneMatrices, "right_shoulder", -0.375F, 1.375F, 0.0F, -0.375F, 1.375F, 0.0F);
+        Vector3f lShoulder = getBoneAnchor(boneMatrices, "left_shoulder", 0.375F, 1.375F, 0.0F, 0.375F, 1.375F, 0.0F);
+        Vector3f rElbow = getBoneAnchor(boneMatrices, "right_elbow", -0.375F, 1.125F, 0.0F, -0.375F, 1.125F, 0.0F);
+        Vector3f lElbow = getBoneAnchor(boneMatrices, "left_elbow", 0.375F, 1.125F, 0.0F, 0.375F, 1.125F, 0.0F);
+        Vector3f rForearm = getBoneAnchor(boneMatrices, "right_elbow", -0.375F, 0.94F, -0.02F, -0.375F, 0.94F, -0.02F);
+        Vector3f lForearm = getBoneAnchor(boneMatrices, "left_elbow", 0.375F, 0.94F, -0.02F, 0.375F, 0.94F, -0.02F);
+        Vector3f rFist = getBoneAnchor(boneMatrices, "right_elbow", -0.375F, 0.76F, -0.02F, -0.375F, 0.76F, -0.02F);
+        Vector3f lFist = getBoneAnchor(boneMatrices, "left_elbow", 0.375F, 0.76F, -0.02F, 0.375F, 0.76F, -0.02F);
+        Vector3f chest = getBoneAnchor(boneMatrices, "torso", 0.0F, 1.22F, -0.14F, 0.0F, 1.22F, -0.14F);
+        Vector3f backUpperR = getBoneAnchor(boneMatrices, "torso", -0.16F, 1.38F, 0.14F, -0.16F, 1.38F, 0.14F);
+        Vector3f backUpperL = getBoneAnchor(boneMatrices, "torso", 0.16F, 1.38F, 0.14F, 0.16F, 1.38F, 0.14F);
+        Vector3f backLowerR = getBoneAnchor(boneMatrices, "torso", -0.125F, 1.09F, 0.14F, -0.125F, 1.09F, 0.14F);
+        Vector3f backLowerL = getBoneAnchor(boneMatrices, "torso", 0.125F, 1.09F, 0.14F, 0.125F, 1.09F, 0.14F);
 
         float time = animatable.getAnimAgeTicks() * 0.05F;
         float tNorm = animatable.getActionProgress(partialTick);
 
-        // 1. Dorsal idle tendrils when Symbiote Form is active (model faces -Z)
-        if (symActive) {
-            for (int i = 0; i < 4; i++) {
-                boolean right = (i % 2 == 0);
-                boolean upper = (i < 2);
-                Vector3f root = right ? backR : backL;
-                float side = right ? -1.0F : 1.0F;
-                float swayX = Mth.sin(time * 2.5F + i * 1.5F) * 0.18F;
-                float swayY = Mth.cos(time * 2.1F + i * 1.5F) * 0.15F;
+        Vector3f forward = new Vector3f(0.0F, 0.0F, -1.0F);
+        Vector3f rightVec = new Vector3f(-1.0F, 0.0F, 0.0F);
 
-                Vector3f tip = new Vector3f(
-                    root.x + side * (upper ? 0.68F : 0.52F) + swayX,
-                    root.y + (upper ? 0.65F : 0.15F) + swayY,
-                    root.z + 0.55F
+        // 1. Symbiote Mode: 4 large braided dorsal tendrils
+        if (symActive) {
+            Vector3f[] roots = {backUpperR, backUpperL, backLowerR, backLowerL};
+            float[] ox = {-1.05F, 1.05F, -0.84F, 0.84F};
+            float[] oy = {1.02F, 1.02F, 0.42F, 0.42F};
+            float[] oz = {0.82F, 0.82F, 0.94F, 0.94F};
+            float[] phases = {0.0F, 1.6F, 3.1F, 4.5F};
+
+            for (int i = 0; i < 4; i++) {
+                Vector3f root = roots[i];
+                float swayX = Mth.sin(time * 2.1F + phases[i]) * 0.28F;
+                float swayY = Mth.cos(time * 1.7F + phases[i]) * 0.22F;
+                Vector3f tip = new Vector3f(root.x + ox[i] + swayX, root.y + oy[i] + swayY, root.z + oz[i]);
+                Vector3f c1 = new Vector3f(root).lerp(tip, 0.42F).add(0.0F, 0.44F, 0.36F);
+                Vector3f c2 = new Vector3f(root).lerp(tip, 0.78F).add(swayX * 0.55F, 0.2F, 0.0F);
+                emitBraidedTentacle(
+                    consumer, poseMat, normalMat, packedLight,
+                    root, c1, c2, tip,
+                    0.086F, 0.012F, 1.0F,
+                    0.065F, 6.5F, time * 3.8F + phases[i],
+                    2.0F, 0.20F, 0.55F, 0.0F,
+                    2, 0.68F
                 );
-                Vector3f c1 = new Vector3f(root).lerp(tip, 0.42F).add(0, 0.32F, 0.25F);
-                Vector3f c2 = new Vector3f(root).lerp(tip, 0.76F).add(swayX * 0.4F, 0.12F, 0);
-                emitBezierTentacle(consumer, poseMat, normalMat, packedLight, root, c1, c2, tip, 0.044F, 1.0F, 0.04F, 7.0F, time * 4.5F + i);
             }
         }
 
-        // 2. Combat Action Tentacles
-        if (action == SymbioteAction.COMBO_1 && tNorm > 0.26F) {
-            float k = Mth.sin(Math.min(1.0F, (tNorm - 0.26F) / 0.66F) * Mth.PI);
-            for (int i = 0; i < 2; i++) {
-                float sp = (i == 0 ? -0.2F : 0.2F);
-                Vector3f tip = new Vector3f(rFist).add(sp * k, (i == 0 ? 0.12F : -0.1F) * k, -1.95F * k);
-                Vector3f c1 = new Vector3f(rElbow).lerp(tip, 0.33F).add(sp * 1.3F, 0, 0);
-                Vector3f c2 = new Vector3f(rElbow).lerp(tip, 0.72F).add(0, i == 0 ? 0.16F : -0.16F, 0);
-                emitBezierTentacle(consumer, poseMat, normalMat, packedLight, rElbow, c1, c2, tip, 0.055F * k, k, 0.065F, 10.0F, time * 18.0F + i * 2.0F);
+        // 2. Combat Action Tentacles (slower weighty motion + shoulder-to-hand arm wraps + 3 new skills)
+        if (action == SymbioteAction.COMBO_1) {
+            float wrapProg = tNorm < 0.34F ? smoothstep(0.02F, 0.32F, tNorm) : 1.0F - smoothstep(0.74F, 0.98F, tNorm);
+            float extendProg = tNorm > 0.28F ? Mth.sin(Math.min(1.0F, (tNorm - 0.28F) / 0.68F) * Mth.PI) : 0.0F;
+            emitArmWrappedStrike(
+                consumer, poseMat, normalMat, packedLight,
+                rShoulder, rElbow, rForearm, rFist,
+                wrapProg, extendProg, 2.35F, 0.135F, 0.42F,
+                forward, rightVec, time, 0.0F
+            );
+        } else if (action == SymbioteAction.COMBO_2) {
+            float wrapProg = tNorm < 0.34F ? smoothstep(0.02F, 0.32F, tNorm) : 1.0F - smoothstep(0.74F, 0.98F, tNorm);
+            float extendProg = tNorm > 0.28F ? Mth.sin(Math.min(1.0F, (tNorm - 0.28F) / 0.68F) * Mth.PI) : 0.0F;
+            emitArmWrappedStrike(
+                consumer, poseMat, normalMat, packedLight,
+                lShoulder, lElbow, lForearm, lFist,
+                wrapProg, extendProg, 2.50F, 0.145F, 0.45F,
+                forward, rightVec, time, 0.38F
+            );
+        } else if (action == SymbioteAction.COMBO_3) {
+            float wrapProg = tNorm < 0.36F ? smoothstep(0.02F, 0.34F, tNorm) : 1.0F - smoothstep(0.76F, 0.98F, tNorm);
+            float extendProg = tNorm > 0.32F ? Mth.sin(Math.min(1.0F, (tNorm - 0.32F) / 0.64F) * Mth.PI) : 0.0F;
+            emitArmWrappedStrike(
+                consumer, poseMat, normalMat, packedLight,
+                rShoulder, rElbow, rForearm, rFist,
+                wrapProg, extendProg, 2.75F, 0.155F, 0.52F,
+                forward, rightVec, time, 0.22F
+            );
+            emitArmWrappedStrike(
+                consumer, poseMat, normalMat, packedLight,
+                lShoulder, lElbow, lForearm, lFist,
+                wrapProg, extendProg, 2.75F, 0.155F, 0.52F,
+                forward, rightVec, time, -0.22F
+            );
+        } else if (action == SymbioteAction.PUNCH_HEAVY) {
+            float wrapProg = tNorm < 0.36F ? smoothstep(0.02F, 0.34F, tNorm) : 1.0F - smoothstep(0.80F, 0.98F, tNorm);
+            float extendProg = tNorm > 0.30F ? Mth.sin(Math.min(1.0F, (tNorm - 0.30F) / 0.68F) * Mth.PI) : 0.0F;
+            emitArmWrappedStrike(
+                consumer, poseMat, normalMat, packedLight,
+                rShoulder, rElbow, rForearm, rFist,
+                wrapProg, extendProg, 3.65F, 0.22F, 0.72F,
+                forward, rightVec, time, 0.0F
+            );
+            if (extendProg > 0.08F) {
+                for (int i = 0; i < 4; i++) {
+                    float ang = (i / 4.0F) * Mth.TWO_PI + time * 3.5F;
+                    Vector3f tip = new Vector3f(rFist).add(
+                        Mth.cos(ang) * 0.48F * extendProg,
+                        Mth.sin(ang) * 0.45F * extendProg,
+                        -(3.2F + (i % 2) * 0.45F) * extendProg
+                    );
+                    Vector3f c1 = new Vector3f(rShoulder).lerp(tip, 0.38F)
+                        .add(Mth.cos(ang + 1.1F) * 0.55F, Mth.sin(ang + 1.1F) * 0.45F, 0.0F);
+                    Vector3f c2 = new Vector3f(rShoulder).lerp(tip, 0.72F)
+                        .add(Mth.cos(ang - 0.8F) * 0.38F, 0.0F, 0.0F);
+                    emitBezierTentacle(
+                        consumer, poseMat, normalMat, packedLight,
+                        rShoulder, c1, c2, tip,
+                        0.12F * extendProg, 0.018F, extendProg,
+                        0.11F, 10.0F, time * 14.0F + i * 1.6F,
+                        2.6F, 0.22F, i * 1.5F, 0.22F, 0.48F, 0.35F
+                    );
+                }
             }
-        } else if (action == SymbioteAction.COMBO_2 && tNorm > 0.25F) {
-            float k = Mth.sin(Math.min(1.0F, (tNorm - 0.25F) / 0.68F) * Mth.PI);
-            for (int i = 0; i < 3; i++) {
-                float arc = (i - 1) * 0.25F;
-                Vector3f tip = new Vector3f(lFist).add((-0.32F + arc) * k, arc * 0.45F, -1.9F * k);
-                Vector3f c1 = new Vector3f(lElbow).lerp(tip, 0.35F).add(0.42F, 0, 0);
-                Vector3f c2 = new Vector3f(lElbow).lerp(tip, 0.72F).add(-0.2F, 0, 0);
-                emitBezierTentacle(consumer, poseMat, normalMat, packedLight, lElbow, c1, c2, tip, 0.052F * k, k, 0.075F, 11.0F, time * 20.0F + i * 1.7F);
-            }
-        } else if (action == SymbioteAction.COMBO_3 && tNorm > 0.30F) {
-            float k = Mth.sin(Math.min(1.0F, (tNorm - 0.30F) / 0.64F) * Mth.PI);
-            Vector3f target = new Vector3f(0, 1.25F, -2.55F);
-            for (int i = 0; i < 5; i++) {
-                Vector3f origin = (i % 2 == 0) ? rElbow : lElbow;
-                float fan = (i - 2) * 0.22F;
-                Vector3f tip = new Vector3f(target).add(fan, ((i % 3) - 1) * 0.22F, 0);
-                Vector3f c1 = new Vector3f(origin).lerp(tip, 0.35F).add(fan * 1.4F, 0.28F, 0);
-                Vector3f c2 = new Vector3f(origin).lerp(tip, 0.72F);
-                emitBezierTentacle(consumer, poseMat, normalMat, packedLight, origin, c1, c2, tip, 0.068F * k, k, 0.075F, 12.0F, time * 22.0F + i);
-            }
-        } else if (action == SymbioteAction.STRIKE && tNorm > 0.22F) {
-            float k = Mth.sin(Math.min(1.0F, (tNorm - 0.22F) / 0.72F) * Mth.PI);
-            Vector3f[] origins = {rElbow, lElbow, rFist, lFist, chest, chest, backR, backL};
+        } else if (action == SymbioteAction.STRIKE && tNorm > 0.24F) {
+            float k = Mth.sin(Math.min(1.0F, (tNorm - 0.24F) / 0.72F) * Mth.PI);
+            Vector3f[] origins = {rForearm, lForearm, rFist, lFist, chest, backUpperR, backUpperL};
             for (int i = 0; i < origins.length; i++) {
                 float ang = (i / (float) origins.length) * Mth.TWO_PI;
-                Vector3f tip = new Vector3f(Mth.cos(ang) * 0.42F * k, 1.2F + Mth.sin(ang) * 0.42F * k, -3.4F * k);
-                Vector3f c1 = new Vector3f(origins[i]).lerp(tip, 0.3F).add(Mth.cos(ang) * 0.55F, Mth.sin(ang) * 0.45F, 0);
-                Vector3f c2 = new Vector3f(origins[i]).lerp(tip, 0.72F);
-                emitBezierTentacle(consumer, poseMat, normalMat, packedLight, origins[i], c1, c2, tip, 0.062F * Math.min(1, k * 1.4F), Math.min(1, k * 1.35F), 0.055F, 13.0F, time * 24.0F + i);
+                Vector3f tip = new Vector3f(Mth.cos(ang) * 0.62F * k, 1.25F + Mth.sin(ang) * 0.62F * k, -3.35F * k);
+                Vector3f c1 = new Vector3f(origins[i]).lerp(tip, 0.3F).add(Mth.cos(ang) * 0.78F, Mth.sin(ang) * 0.55F, 0.0F);
+                Vector3f c2 = new Vector3f(origins[i]).lerp(tip, 0.72F).add(Mth.cos(ang) * 0.25F, 0.0F, 0.0F);
+                emitBraidedTentacle(
+                    consumer, poseMat, normalMat, packedLight,
+                    origins[i], c1, c2, tip,
+                    0.105F * Math.min(1.0F, k * 1.3F), 0.014F, Math.min(1.0F, k * 1.35F),
+                    0.065F, 11.0F, time * 18.0F + i * 0.9F,
+                    2.2F, 0.18F, 0.55F, 0.0F,
+                    2, 0.65F
+                );
             }
         } else if (action == SymbioteAction.GRAB && tNorm < 0.88F) {
-            float ext = tNorm < 0.25F ? tNorm / 0.25F : (tNorm > 0.72F ? 1.0F - (tNorm - 0.72F) / 0.16F : 1.0F);
-            float liftY = tNorm > 0.25F && tNorm < 0.68F ? Mth.lerp(Math.min(1.0F, (tNorm - 0.25F) / 0.25F), 1.1F, 2.75F) : 1.1F;
-            Vector3f target = new Vector3f(0, liftY, -2.5F);
+            float ext = tNorm < 0.28F ? tNorm / 0.28F : (tNorm > 0.72F ? 1.0F - (tNorm - 0.72F) / 0.16F : 1.0F);
+            float liftY = tNorm > 0.28F && tNorm < 0.70F ? Mth.lerp(Math.min(1.0F, (tNorm - 0.28F) / 0.24F), 1.1F, 2.75F) : 1.1F;
+            Vector3f target = new Vector3f(0.0F, liftY, -2.55F);
             for (int i = 0; i < 3; i++) {
-                Vector3f tip = new Vector3f(target).add(Mth.cos(i + time * 6.0F) * 0.22F, (i - 1) * 0.16F, Mth.sin(i + time * 6.0F) * 0.2F);
-                Vector3f c1 = new Vector3f(rFist).lerp(tip, 0.35F).add((i - 1) * 0.32F, 0.26F, 0);
-                Vector3f c2 = new Vector3f(rFist).lerp(tip, 0.75F);
-                emitBezierTentacle(consumer, poseMat, normalMat, packedLight, rFist, c1, c2, tip, i == 1 ? 0.072F : 0.046F, Mth.clamp(ext, 0.05F, 1.0F), 0.04F, 9.0F, time * 14.0F + i * 2.0F);
+                float offsetAng = (i - 1) * 1.1F;
+                Vector3f tip = new Vector3f(target).add(Mth.cos(offsetAng + time * 5.0F) * 0.26F, (i - 1) * 0.2F, Mth.sin(offsetAng + time * 5.0F) * 0.22F);
+                Vector3f c1 = new Vector3f(rShoulder).lerp(tip, 0.35F).add((i - 1) * 0.42F, 0.32F, 0.0F);
+                Vector3f c2 = new Vector3f(rShoulder).lerp(tip, 0.75F).add((1 - i) * 0.3F, -0.15F, 0.0F);
+                emitBraidedTentacle(
+                    consumer, poseMat, normalMat, packedLight,
+                    rShoulder, c1, c2, tip,
+                    i == 1 ? 0.115F : 0.075F, 0.014F, Mth.clamp(ext, 0.05F, 1.0F),
+                    0.045F, 8.0F, time * 12.0F + i * 2.0F,
+                    2.0F, 0.18F, 0.55F, 0.0F,
+                    i == 1 ? 2 : 1, 0.68F
+                );
             }
         } else if (action == SymbioteAction.SLAM && tNorm >= 0.56F) {
             float k = Mth.sin(Math.min(1.0F, (tNorm - 0.56F) / 0.44F) * Mth.PI);
             for (int i = 0; i < 8; i++) {
                 float th = (i / 8.0F) * Mth.TWO_PI + 0.2F;
+                float rEnd = 2.85F * (0.68F + 0.32F * (i % 2));
                 Vector3f p0 = new Vector3f(Mth.cos(th) * 0.55F, 0.0F, -0.5F + Mth.sin(th) * 0.55F);
-                Vector3f p3 = new Vector3f(Mth.cos(th) * 2.4F, 1.45F * k + (i % 2) * 0.45F, -0.5F + Mth.sin(th) * 2.4F);
-                Vector3f c1 = new Vector3f(p0).lerp(p3, 0.3F).add(0, 0.85F * k, 0);
-                Vector3f c2 = new Vector3f(p0).lerp(p3, 0.7F).add(0, 0.4F * k, 0);
-                emitBezierTentacle(consumer, poseMat, normalMat, packedLight, p0, c1, c2, p3, 0.11F * k, Math.min(1.0F, k * 1.4F), 0.05F, 8.0F, time * 10.0F + i);
+                Vector3f p3 = new Vector3f(Mth.cos(th) * rEnd, 1.95F * k + (i % 2) * 0.55F, -0.5F + Mth.sin(th) * rEnd);
+                Vector3f c1 = new Vector3f(p0).lerp(p3, 0.3F).add(0.0F, 1.05F * k, 0.0F);
+                Vector3f c2 = new Vector3f(p0).lerp(p3, 0.7F).add(0.0F, 0.50F * k, 0.0F);
+                emitBraidedTentacle(
+                    consumer, poseMat, normalMat, packedLight,
+                    p0, c1, c2, p3,
+                    0.155F * k, 0.018F, Math.min(1.0F, k * 1.4F),
+                    0.06F, 7.5F, time * 9.0F + i,
+                    2.0F, 0.18F, 0.55F, 0.0F,
+                    2, 0.70F
+                );
             }
+        } else if (action == SymbioteAction.YANK) {
+            float k = tNorm < 0.22F ? smoothstep(0.04F, 0.22F, tNorm)
+                : (tNorm < 0.74F ? 1.0F : 1.0F - smoothstep(0.76F, 0.98F, tNorm));
+            float slamDrop = smoothstep(0.70F, 0.88F, tNorm);
+            if (k > 0.02F) {
+                Vector3f[] anchors = {backUpperR, backUpperL, rShoulder, lShoulder};
+                float[] lats = {-1.15F, 1.15F, -0.55F, 0.65F};
+                float[] heights = {3.45F, 3.55F, 3.90F, 3.70F};
+                float[] fwds = {1.35F, 1.45F, 1.85F, 1.65F};
+
+                for (int i = 0; i < 4; i++) {
+                    Vector3f anc = anchors[i];
+                    float tipX = lats[i] * (1.0F - slamDrop * 0.55F);
+                    float tipY = Mth.lerp(slamDrop, heights[i] * k, 0.35F);
+                    float tipZ = -Mth.lerp(slamDrop, fwds[i], 1.9F);
+                    Vector3f tip = new Vector3f(tipX, tipY, tipZ);
+                    Vector3f c1 = new Vector3f(anc).lerp(tip, 0.38F).add(lats[i] * 0.35F, 1.25F * k * (1.0F - slamDrop * 0.6F), 0.0F);
+                    Vector3f c2 = new Vector3f(anc).lerp(tip, 0.76F).add(0.0F, 0.95F * k * (1.0F - slamDrop * 0.8F), -0.25F);
+                    emitBraidedTentacle(
+                        consumer, poseMat, normalMat, packedLight,
+                        anc, c1, c2, tip,
+                        0.165F * k, 0.022F, k,
+                        0.08F, 6.0F, time * 6.0F + i * 1.4F,
+                        2.6F, 0.22F, 0.45F, 0.0F,
+                        3, 0.78F
+                    );
+                }
+            }
+        } else if (action == SymbioteAction.TEMPEST && tNorm > 0.24F) {
+            float k = Mth.sin(Math.min(1.0F, (tNorm - 0.24F) / 0.72F) * Mth.PI);
+            Vector3f[] anchors = {
+                backUpperR, backUpperR, rShoulder, backLowerR,
+                backUpperL, backUpperL, lShoulder, backLowerL
+            };
+            float[] rx = {-3.2F, -2.45F, -2.85F, -2.1F, 3.2F, 2.45F, 2.85F, 2.1F};
+            float[] ry = {1.55F, 2.35F, 1.25F, 0.95F, 1.55F, 2.35F, 1.25F, 0.95F};
+            float[] fz = {-0.25F, 1.45F, 1.85F, 2.35F, -0.25F, 1.45F, 1.85F, 2.35F};
+
+            for (int i = 0; i < 8; i++) {
+                Vector3f anc = anchors[i];
+                Vector3f tip = new Vector3f(anc).add(rx[i] * k, ry[i] * k, -fz[i] * k);
+                Vector3f c1 = new Vector3f(anc).lerp(tip, 0.34F).add(Math.signum(rx[i]) * 0.45F * k, 0.65F * k, 0.0F);
+                Vector3f c2 = new Vector3f(anc).lerp(tip, 0.72F).add(0.0F, 0.35F * k, -0.35F * k);
+                emitBraidedTentacle(
+                    consumer, poseMat, normalMat, packedLight,
+                    anc, c1, c2, tip,
+                    0.16F * Math.min(1.0F, k * 1.25F), 0.02F, Math.min(1.0F, k * 1.3F),
+                    0.11F, 7.5F, time * 10.0F + i * 1.1F,
+                    2.5F, 0.22F, 0.48F, 0.32F,
+                    2, 0.80F
+                );
+            }
+        }
+    }
+
+    // =========================================================================
+    // 1ST-PERSON CAMERA RENDERING (Camera looks down -Z, +X right, +Y up)
+    // =========================================================================
+
+    public static void renderFirstPerson(
+        PoseStack poseStack,
+        MultiBufferSource bufferSource,
+        Player player,
+        ClientSymbioteState.PlayerVisualState state,
+        float partialTick,
+        int packedLight,
+        float swingProgress,
+        float equipProgress,
+        boolean renderMainArm,
+        boolean renderOffArm
+    ) {
+        SymbioteAction action = state.action;
+        boolean symActive = state.symbioteActive;
+        if (!symActive && action == SymbioteAction.NONE) {
+            return;
+        }
+
+        float tNorm = (action != SymbioteAction.NONE && action.durationTicks > 0)
+            ? Mth.clamp(((action.durationTicks - state.actionTicksRemaining) + partialTick) / (float) action.durationTicks, 0.0F, 1.0F)
+            : 0.0F;
+        float time = (player.tickCount + partialTick) * 0.05F;
+        float mainSign = (player.getMainArm() == HumanoidArm.RIGHT) ? 1.0F : -1.0F;
+
+        // Compute dynamic 1st-person arm transforms & capture exact camera-space anchors
+        Vector3f rShoulder = new Vector3f(0.46F * mainSign, -0.44F, -0.34F);
+        Vector3f rElbow = new Vector3f(0.42F * mainSign, -0.38F, -0.56F);
+        Vector3f rForearm = new Vector3f(0.36F * mainSign, -0.30F, -0.74F);
+        Vector3f rFist = new Vector3f(0.28F * mainSign, -0.22F, -0.92F);
+
+        Vector3f lShoulder = new Vector3f(-0.46F * mainSign, -0.44F, -0.34F);
+        Vector3f lElbow = new Vector3f(-0.42F * mainSign, -0.38F, -0.56F);
+        Vector3f lForearm = new Vector3f(-0.36F * mainSign, -0.30F, -0.74F);
+        Vector3f lFist = new Vector3f(-0.28F * mainSign, -0.22F, -0.92F);
+
+        // Pose offsets for right/main arm and left/off arm clearly inside 1st-person frustum
+        float rTx = 0.38F * mainSign, rTy = -0.32F - equipProgress * 0.35F, rTz = -0.68F;
+        float rPitch = 64.0F, rYaw = 22.0F * mainSign, rRoll = -14.0F * mainSign;
+
+        float lTx = -0.38F * mainSign, lTy = -0.34F, lTz = -0.68F;
+        float lPitch = 64.0F, lYaw = -22.0F * mainSign, lRoll = 14.0F * mainSign;
+
+        boolean showDualOffArm = action == SymbioteAction.COMBO_2
+            || action == SymbioteAction.COMBO_3
+            || action == SymbioteAction.PUNCH_HEAVY
+            || action == SymbioteAction.STRIKE
+            || action == SymbioteAction.SLAM
+            || action == SymbioteAction.YANK
+            || action == SymbioteAction.TEMPEST
+            || action == SymbioteAction.SURGE;
+
+        if (action == SymbioteAction.COMBO_1) {
+            if (tNorm < 0.34F) {
+                float w = smoothstep(0.0F, 0.34F, tNorm);
+                rTx += 0.08F * w * mainSign;
+                rTy -= 0.08F * w;
+                rTz += 0.12F * w;
+                rPitch -= 16.0F * w;
+            } else {
+                float p = smoothstep(0.34F, 0.56F, tNorm) * (1.0F - smoothstep(0.76F, 1.0F, tNorm) * 0.65F);
+                rTx -= 0.22F * p * mainSign;
+                rTy += 0.14F * p;
+                rTz -= 0.32F * p;
+                rPitch += 18.0F * p;
+                rYaw += 18.0F * p * mainSign;
+            }
+        } else if (action == SymbioteAction.COMBO_2) {
+            if (tNorm < 0.34F) {
+                float w = smoothstep(0.0F, 0.34F, tNorm);
+                lTx -= 0.08F * w * mainSign;
+                lTy -= 0.06F * w;
+                lTz += 0.10F * w;
+            } else {
+                float p = smoothstep(0.34F, 0.58F, tNorm) * (1.0F - smoothstep(0.78F, 1.0F, tNorm) * 0.65F);
+                lTx += 0.26F * p * mainSign;
+                lTy += 0.14F * p;
+                lTz -= 0.32F * p;
+                lPitch += 18.0F * p;
+                lYaw -= 24.0F * p * mainSign;
+            }
+        } else if (action == SymbioteAction.COMBO_3) {
+            if (tNorm < 0.36F) {
+                float w = smoothstep(0.0F, 0.36F, tNorm);
+                rTz += 0.12F * w;
+                lTz += 0.12F * w;
+                rTy -= 0.08F * w;
+                lTy -= 0.08F * w;
+            } else {
+                float p = smoothstep(0.36F, 0.58F, tNorm) * (1.0F - smoothstep(0.78F, 1.0F, tNorm) * 0.65F);
+                rTx -= 0.16F * p * mainSign;
+                lTx += 0.16F * p * mainSign;
+                rTy += 0.14F * p;
+                lTy += 0.14F * p;
+                rTz -= 0.34F * p;
+                lTz -= 0.34F * p;
+                rPitch += 20.0F * p;
+                lPitch += 20.0F * p;
+            }
+        } else if (action == SymbioteAction.PUNCH_HEAVY) {
+            if (tNorm < 0.36F) {
+                float w = smoothstep(0.0F, 0.36F, tNorm);
+                rTx += 0.10F * w * mainSign;
+                rTy -= 0.10F * w;
+                rTz += 0.14F * w;
+                rPitch -= 20.0F * w;
+            } else {
+                float p = smoothstep(0.36F, 0.56F, tNorm) * (1.0F - smoothstep(0.82F, 1.0F, tNorm) * 0.68F);
+                rTx -= 0.24F * p * mainSign;
+                rTy += 0.16F * p;
+                rTz -= 0.38F * p;
+                rPitch += 22.0F * p;
+                rYaw += 20.0F * p * mainSign;
+                lTx += 0.06F * p * mainSign;
+                lTz += 0.06F * p;
+            }
+        } else if (action == SymbioteAction.STRIKE) {
+            float k = tNorm < 0.32F ? -smoothstep(0.0F, 0.32F, tNorm) * 0.14F
+                : smoothstep(0.32F, 0.55F, tNorm) * (1.0F - smoothstep(0.76F, 1.0F, tNorm));
+            rTz -= 0.28F * k;
+            lTz -= 0.28F * k;
+            rTy += 0.10F * k;
+            lTy += 0.10F * k;
+        } else if (action == SymbioteAction.GRAB) {
+            float lift = (tNorm > 0.28F && tNorm < 0.72F) ? smoothstep(0.28F, 0.52F, tNorm) : 0.0F;
+            float drop = tNorm >= 0.72F ? smoothstep(0.72F, 0.90F, tNorm) : 0.0F;
+            rTy += 0.26F * lift - 0.26F * drop;
+            rTz -= 0.22F;
+            rPitch += 14.0F * lift - 24.0F * drop;
+        } else if (action == SymbioteAction.YANK) {
+            float hoist = tNorm < 0.25F ? smoothstep(0.0F, 0.25F, tNorm) * 0.15F
+                : (tNorm < 0.72F ? smoothstep(0.25F, 0.52F, tNorm) : 1.0F - smoothstep(0.72F, 0.88F, tNorm) * 1.4F);
+            rTy += 0.28F * hoist;
+            lTy += 0.28F * hoist;
+            rPitch += 24.0F * hoist;
+            lPitch += 24.0F * hoist;
+        } else if (action == SymbioteAction.TEMPEST) {
+            float burst = tNorm < 0.28F ? -smoothstep(0.0F, 0.28F, tNorm) * 0.14F
+                : smoothstep(0.28F, 0.48F, tNorm) * (1.0F - smoothstep(0.80F, 1.0F, tNorm));
+            rTx += 0.18F * burst * mainSign;
+            lTx -= 0.18F * burst * mainSign;
+            rTz -= 0.16F * burst;
+            lTz -= 0.16F * burst;
+        } else if (action == SymbioteAction.SURGE) {
+            float burst = Mth.sin(tNorm * Mth.PI);
+            rTx += 0.14F * burst * mainSign;
+            lTx -= 0.14F * burst * mainSign;
+            rTy -= 0.08F * burst;
+        } else if (swingProgress > 0.0F) {
+            float sq = Mth.sin(swingProgress * Mth.PI);
+            rTz -= 0.20F * sq;
+            rTx -= 0.12F * sq * mainSign;
+            rPitch += 14.0F * sq;
+        }
+
+        // Render 1st-person Symbiote 3D arms when hand(s) are empty & update exact arm anchors
+        if (renderMainArm) {
+            renderFirstPersonArm(
+                poseStack, bufferSource, packedLight,
+                player.getMainArm() == HumanoidArm.RIGHT,
+                rTx, rTy, rTz, rPitch, rYaw, rRoll,
+                rShoulder, rElbow, rForearm, rFist
+            );
+        } else {
+            computeFpArmAnchors(poseStack, rTx, rTy, rTz, rPitch, rYaw, rRoll, rShoulder, rElbow, rForearm, rFist);
+        }
+
+        if (renderOffArm && showDualOffArm) {
+            renderFirstPersonArm(
+                poseStack, bufferSource, packedLight,
+                player.getMainArm() != HumanoidArm.RIGHT,
+                lTx, lTy, lTz, lPitch, lYaw, lRoll,
+                lShoulder, lElbow, lForearm, lFist
+            );
+        } else {
+            computeFpArmAnchors(poseStack, lTx, lTy, lTz, lPitch, lYaw, lRoll, lShoulder, lElbow, lForearm, lFist);
+        }
+
+        // Now render 1st-person procedural tentacles in camera space (-Z forward)
+        VertexConsumer consumer = bufferSource.getBuffer(RenderType.entitySolid(TENTACLE_TEX));
+        Matrix4f poseMat = poseStack.last().pose();
+        Matrix3f normalMat = poseStack.last().normal();
+        Vector3f fpAimMain = new Vector3f(-0.20F * mainSign, 0.08F, -1.0F).normalize();
+        Vector3f fpAimOff = new Vector3f(0.20F * mainSign, 0.08F, -1.0F).normalize();
+        Vector3f fpRight = new Vector3f(mainSign, 0.0F, 0.0F);
+
+        // Symbiote idle tendrils framing both bottom edges + wrapping along the main arm
+        if (symActive) {
+            for (int i = 0; i < 2; i++) {
+                float side = (i == 0 ? 1.0F : -1.0F);
+                float sw = Mth.sin(time * 2.4F + i * 2.1F) * 0.07F;
+                Vector3f root = new Vector3f(0.46F * side, -0.44F, -0.42F);
+                Vector3f tip = new Vector3f(0.36F * side + sw, -0.14F + Mth.cos(time * 2.0F + i) * 0.06F, -1.05F);
+                Vector3f c1 = new Vector3f(root).lerp(tip, 0.4F).add(0.10F * side, 0.08F, -0.12F);
+                Vector3f c2 = new Vector3f(root).lerp(tip, 0.78F).add(sw * 0.5F, 0.06F, 0.0F);
+                emitBraidedTentacle(
+                    consumer, poseMat, normalMat, packedLight,
+                    root, c1, c2, tip,
+                    0.056F, 0.012F, 1.0F,
+                    0.032F, 6.5F, time * 4.0F + i * 1.8F,
+                    1.8F, 0.18F, 0.55F, 0.0F,
+                    2, 0.68F
+                );
+            }
+        }
+
+        // 1st-Person Skill & Punch Tentacles
+        if (action == SymbioteAction.COMBO_1) {
+            float wrapProg = tNorm < 0.34F ? smoothstep(0.02F, 0.32F, tNorm) : 1.0F - smoothstep(0.74F, 0.98F, tNorm);
+            float extendProg = tNorm > 0.28F ? Mth.sin(Math.min(1.0F, (tNorm - 0.28F) / 0.68F) * Mth.PI) : 0.0F;
+            emitArmWrappedStrike(
+                consumer, poseMat, normalMat, packedLight,
+                rShoulder, rElbow, rForearm, rFist,
+                wrapProg, extendProg, 2.35F, 0.115F, 0.42F,
+                fpAimMain, fpRight, time, -0.06F * mainSign
+            );
+        } else if (action == SymbioteAction.COMBO_2) {
+            float wrapProg = tNorm < 0.34F ? smoothstep(0.02F, 0.32F, tNorm) : 1.0F - smoothstep(0.74F, 0.98F, tNorm);
+            float extendProg = tNorm > 0.28F ? Mth.sin(Math.min(1.0F, (tNorm - 0.28F) / 0.68F) * Mth.PI) : 0.0F;
+            emitArmWrappedStrike(
+                consumer, poseMat, normalMat, packedLight,
+                lShoulder, lElbow, lForearm, lFist,
+                wrapProg, extendProg, 2.50F, 0.12F, 0.45F,
+                fpAimOff, fpRight, time, 0.06F * mainSign
+            );
+        } else if (action == SymbioteAction.COMBO_3) {
+            float wrapProg = tNorm < 0.36F ? smoothstep(0.02F, 0.34F, tNorm) : 1.0F - smoothstep(0.76F, 0.98F, tNorm);
+            float extendProg = tNorm > 0.32F ? Mth.sin(Math.min(1.0F, (tNorm - 0.32F) / 0.64F) * Mth.PI) : 0.0F;
+            emitArmWrappedStrike(
+                consumer, poseMat, normalMat, packedLight,
+                rShoulder, rElbow, rForearm, rFist,
+                wrapProg, extendProg, 2.75F, 0.125F, 0.50F,
+                fpAimMain, fpRight, time, -0.08F * mainSign
+            );
+            emitArmWrappedStrike(
+                consumer, poseMat, normalMat, packedLight,
+                lShoulder, lElbow, lForearm, lFist,
+                wrapProg, extendProg, 2.75F, 0.125F, 0.50F,
+                fpAimOff, fpRight, time, 0.08F * mainSign
+            );
+        } else if (action == SymbioteAction.PUNCH_HEAVY) {
+            float wrapProg = tNorm < 0.36F ? smoothstep(0.02F, 0.34F, tNorm) : 1.0F - smoothstep(0.80F, 0.98F, tNorm);
+            float extendProg = tNorm > 0.30F ? Mth.sin(Math.min(1.0F, (tNorm - 0.30F) / 0.68F) * Mth.PI) : 0.0F;
+            emitArmWrappedStrike(
+                consumer, poseMat, normalMat, packedLight,
+                rShoulder, rElbow, rForearm, rFist,
+                wrapProg, extendProg, 3.45F, 0.175F, 0.65F,
+                fpAimMain, fpRight, time, -0.04F * mainSign
+            );
+        } else if (action == SymbioteAction.STRIKE && tNorm > 0.24F) {
+            float k = Mth.sin(Math.min(1.0F, (tNorm - 0.24F) / 0.72F) * Mth.PI);
+            for (int i = 0; i < 6; i++) {
+                float ang = (i / 6.0F) * Mth.TWO_PI;
+                Vector3f root = (i % 2 == 0) ? rFist : lFist;
+                Vector3f tip = new Vector3f(Mth.cos(ang) * 0.42F * k, -0.05F + Mth.sin(ang) * 0.42F * k, -3.2F * k);
+                Vector3f c1 = new Vector3f(root).lerp(tip, 0.35F).add(Mth.cos(ang) * 0.42F, Mth.sin(ang) * 0.32F, 0.0F);
+                Vector3f c2 = new Vector3f(root).lerp(tip, 0.72F);
+                emitBraidedTentacle(
+                    consumer, poseMat, normalMat, packedLight,
+                    root, c1, c2, tip,
+                    0.095F * k, 0.014F, Math.min(1.0F, k * 1.35F),
+                    0.055F, 11.0F, time * 18.0F + i,
+                    2.2F, 0.18F, 0.55F, 0.0F,
+                    2, 0.65F
+                );
+            }
+        } else if (action == SymbioteAction.GRAB && tNorm < 0.88F) {
+            float ext = tNorm < 0.28F ? tNorm / 0.28F : (tNorm > 0.72F ? 1.0F - (tNorm - 0.72F) / 0.16F : 1.0F);
+            float liftY = tNorm > 0.28F && tNorm < 0.70F ? Mth.lerp(Math.min(1.0F, (tNorm - 0.28F) / 0.24F), -0.1F, 1.05F) : -0.15F;
+            Vector3f tip = new Vector3f(0.0F, liftY, -2.55F);
+            for (int i = 0; i < 3; i++) {
+                Vector3f p3 = new Vector3f(tip).add(Mth.cos(i + time * 5.0F) * 0.2F, (i - 1) * 0.14F, 0.0F);
+                Vector3f c1 = new Vector3f(rFist).lerp(p3, 0.35F).add((i - 1) * 0.26F, 0.22F, 0.0F);
+                Vector3f c2 = new Vector3f(rFist).lerp(p3, 0.75F);
+                emitBraidedTentacle(
+                    consumer, poseMat, normalMat, packedLight,
+                    rFist, c1, c2, p3,
+                    i == 1 ? 0.095F : 0.065F, 0.014F, Mth.clamp(ext, 0.05F, 1.0F),
+                    0.04F, 8.0F, time * 12.0F + i * 2.0F,
+                    2.0F, 0.18F, 0.55F, 0.0F,
+                    i == 1 ? 2 : 1, 0.65F
+                );
+            }
+        } else if (action == SymbioteAction.SLAM && tNorm >= 0.56F) {
+            float k = Mth.sin(Math.min(1.0F, (tNorm - 0.56F) / 0.44F) * Mth.PI);
+            for (int i = 0; i < 6; i++) {
+                float lat = (i - 2.5F) * 0.45F;
+                Vector3f p0 = new Vector3f(lat * 0.4F, -1.15F, -0.85F);
+                Vector3f p3 = new Vector3f(lat * 1.1F, 0.65F * k - 0.35F, -2.2F - (i % 2) * 0.45F);
+                Vector3f c1 = new Vector3f(p0).lerp(p3, 0.35F).add(0.0F, 0.55F * k, 0.0F);
+                Vector3f c2 = new Vector3f(p0).lerp(p3, 0.72F);
+                emitBraidedTentacle(
+                    consumer, poseMat, normalMat, packedLight,
+                    p0, c1, c2, p3,
+                    0.12F * k, 0.016F, Math.min(1.0F, k * 1.4F),
+                    0.055F, 7.5F, time * 9.0F + i,
+                    2.0F, 0.18F, 0.55F, 0.0F,
+                    1, 0.68F
+                );
+            }
+        } else if (action == SymbioteAction.YANK) {
+            float k = tNorm < 0.22F ? smoothstep(0.04F, 0.22F, tNorm)
+                : (tNorm < 0.74F ? 1.0F : 1.0F - smoothstep(0.76F, 0.98F, tNorm));
+            float slamDrop = smoothstep(0.70F, 0.88F, tNorm);
+            if (k > 0.02F) {
+                Vector3f[] roots = {rShoulder, lShoulder, rFist, lFist};
+                float[] lats = {0.85F, -0.85F, 0.42F, -0.42F};
+                for (int i = 0; i < 4; i++) {
+                    Vector3f p3 = new Vector3f(
+                        lats[i] * (1.0F - slamDrop * 0.55F),
+                        Mth.lerp(slamDrop, 1.55F * k, -1.05F),
+                        -Mth.lerp(slamDrop, 1.85F, 2.25F)
+                    );
+                    Vector3f c1 = new Vector3f(roots[i]).lerp(p3, 0.38F).add(lats[i] * 0.25F, 0.75F * k * (1.0F - slamDrop * 0.6F), 0.0F);
+                    Vector3f c2 = new Vector3f(roots[i]).lerp(p3, 0.76F).add(0.0F, 0.55F * k * (1.0F - slamDrop * 0.7F), 0.0F);
+                    emitBraidedTentacle(
+                        consumer, poseMat, normalMat, packedLight,
+                        roots[i], c1, c2, p3,
+                        0.125F * k, 0.018F, k,
+                        0.065F, 6.0F, time * 6.0F + i * 1.4F,
+                        2.5F, 0.20F, 0.45F, 0.0F,
+                        2, 0.72F
+                    );
+                }
+            }
+        } else if (action == SymbioteAction.TEMPEST && tNorm > 0.24F) {
+            float k = Mth.sin(Math.min(1.0F, (tNorm - 0.24F) / 0.72F) * Mth.PI);
+            float[] rx = {2.0F, 1.45F, -2.0F, -1.45F, 1.15F, -1.15F};
+            float[] ry = {0.35F, 0.85F, 0.35F, 0.85F, -0.25F, -0.25F};
+            float[] fz = {0.95F, 1.65F, 0.95F, 1.65F, 2.15F, 2.15F};
+            for (int i = 0; i < 6; i++) {
+                Vector3f root = (rx[i] >= 0) ? rShoulder : lShoulder;
+                Vector3f tip = new Vector3f(rx[i] * k, ry[i] * k, -fz[i] * k - 0.5F);
+                Vector3f c1 = new Vector3f(root).lerp(tip, 0.35F).add(Math.signum(rx[i]) * 0.35F * k, 0.45F * k, 0.0F);
+                Vector3f c2 = new Vector3f(root).lerp(tip, 0.72F).add(0.0F, 0.22F * k, -0.25F * k);
+                emitBraidedTentacle(
+                    consumer, poseMat, normalMat, packedLight,
+                    root, c1, c2, tip,
+                    0.125F * Math.min(1.0F, k * 1.25F), 0.018F, Math.min(1.0F, k * 1.3F),
+                    0.085F, 7.5F, time * 10.0F + i * 1.1F,
+                    2.5F, 0.20F, 0.48F, 0.28F,
+                    2, 0.76F
+                );
+            }
+        }
+    }
+
+    private static void computeFpArmAnchors(
+        PoseStack poseStack,
+        float tx, float ty, float tz,
+        float pitchDeg, float yawDeg, float rollDeg,
+        Vector3f outShoulder, Vector3f outElbow, Vector3f outForearm, Vector3f outFist
+    ) {
+        poseStack.pushPose();
+        poseStack.translate(tx, ty, tz);
+        poseStack.mulPose(Axis.YP.rotationDegrees(yawDeg));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(rollDeg));
+        poseStack.mulPose(Axis.XP.rotationDegrees(pitchDeg));
+
+        Matrix4f m = poseStack.last().pose();
+        outShoulder.set(0.0F, 0.36F, 0.0F);
+        outElbow.set(0.0F, 0.08F, 0.0F);
+        outForearm.set(0.0F, -0.14F, 0.0F);
+        outFist.set(0.0F, -0.38F, 0.0F);
+        m.transformPosition(outShoulder);
+        m.transformPosition(outElbow);
+        m.transformPosition(outForearm);
+        m.transformPosition(outFist);
+        poseStack.popPose();
+    }
+
+    private static void renderFirstPersonArm(
+        PoseStack poseStack,
+        MultiBufferSource bufferSource,
+        int packedLight,
+        boolean isRightArm,
+        float tx, float ty, float tz,
+        float pitchDeg, float yawDeg, float rollDeg,
+        Vector3f outShoulder, Vector3f outElbow, Vector3f outForearm, Vector3f outFist
+    ) {
+        poseStack.pushPose();
+        poseStack.translate(tx, ty, tz);
+        poseStack.mulPose(Axis.YP.rotationDegrees(yawDeg));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(rollDeg));
+        poseStack.mulPose(Axis.XP.rotationDegrees(pitchDeg));
+
+        Matrix4f m = poseStack.last().pose();
+        Matrix3f nm = poseStack.last().normal();
+
+        outShoulder.set(0.0F, 0.36F, 0.0F);
+        outElbow.set(0.0F, 0.08F, 0.0F);
+        outForearm.set(0.0F, -0.14F, 0.0F);
+        outFist.set(0.0F, -0.38F, 0.0F);
+        m.transformPosition(outShoulder);
+        m.transformPosition(outElbow);
+        m.transformPosition(outForearm);
+        m.transformPosition(outFist);
+
+        VertexConsumer vc = bufferSource.getBuffer(RenderType.entitySolid(SYMBIOTE_TEX));
+        float uBase = isRightArm ? 40.0F : 32.0F;
+        float vBase = isRightArm ? 16.0F : 48.0F;
+
+        float hw = 0.135F;
+        float hh = 0.39F;
+        float hd = 0.135F;
+
+        // Top (+Y)
+        emitQuadFace(vc, m, nm, packedLight,
+            -hw, hh, -hd, -hw, hh, hd, hw, hh, hd, hw, hh, -hd,
+            0, 1, 0, uBase + 4, vBase, 4, 4);
+        // Bottom / Fist (-Y)
+        emitQuadFace(vc, m, nm, packedLight,
+            -hw, -hh, hd, -hw, -hh, -hd, hw, -hh, -hd, hw, -hh, hd,
+            0, -1, 0, uBase + 8, vBase, 4, 4);
+        // Front (-Z)
+        emitQuadFace(vc, m, nm, packedLight,
+            hw, hh, -hd, hw, -hh, -hd, -hw, -hh, -hd, -hw, hh, -hd,
+            0, 0, -1, uBase + 4, vBase + 4, 4, 12);
+        // Back (+Z)
+        emitQuadFace(vc, m, nm, packedLight,
+            -hw, hh, hd, -hw, -hh, hd, hw, -hh, hd, hw, hh, hd,
+            0, 0, 1, uBase + 12, vBase + 4, 4, 12);
+        // Outer (+X)
+        emitQuadFace(vc, m, nm, packedLight,
+            hw, hh, hd, hw, -hh, hd, hw, -hh, -hd, hw, hh, -hd,
+            1, 0, 0, uBase + 8, vBase + 4, 4, 12);
+        // Inner (-X)
+        emitQuadFace(vc, m, nm, packedLight,
+            -hw, hh, -hd, -hw, -hh, -hd, -hw, -hh, hd, -hw, hh, hd,
+            -1, 0, 0, uBase, vBase + 4, 4, 12);
+
+        poseStack.popPose();
+    }
+
+    private static void emitQuadFace(
+        VertexConsumer vc, Matrix4f m, Matrix3f nm, int light,
+        float x0, float y0, float z0,
+        float x1, float y1, float z1,
+        float x2, float y2, float z2,
+        float x3, float y3, float z3,
+        float nx, float ny, float nz,
+        float uPx, float vPx, float wPx, float hPx
+    ) {
+        float u0 = uPx / 64.0F;
+        float u1 = (uPx + wPx) / 64.0F;
+        float v0 = vPx / 64.0F;
+        float v1 = (vPx + hPx) / 64.0F;
+
+        vc.vertex(m, x0, y0, z0).color(255, 255, 255, 255).uv(u0, v0).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light).normal(nm, nx, ny, nz).endVertex();
+        vc.vertex(m, x1, y1, z1).color(255, 255, 255, 255).uv(u0, v1).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light).normal(nm, nx, ny, nz).endVertex();
+        vc.vertex(m, x2, y2, z2).color(255, 255, 255, 255).uv(u1, v1).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light).normal(nm, nx, ny, nz).endVertex();
+        vc.vertex(m, x3, y3, z3).color(255, 255, 255, 255).uv(u1, v0).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light).normal(nm, nx, ny, nz).endVertex();
+    }
+
+    // =========================================================================
+    // SHOULDER-TO-HAND ARM WRAP & BRAIDED TENTACLE GENERATORS
+    // =========================================================================
+
+    private static void emitArmWrappedStrike(
+        VertexConsumer consumer,
+        Matrix4f poseMat,
+        Matrix3f normalMat,
+        int packedLight,
+        Vector3f shoulder,
+        Vector3f elbow,
+        Vector3f forearm,
+        Vector3f fist,
+        float wrapProg,
+        float extendProg,
+        float reach,
+        float baseRadius,
+        float swellTip,
+        Vector3f forward,
+        Vector3f right,
+        float time,
+        float sideSpread
+    ) {
+        if (wrapProg > 0.02F) {
+            for (int strand = 0; strand < 2; strand++) {
+                emitBezierTentacle(
+                    consumer, poseMat, normalMat, packedLight,
+                    shoulder, elbow, forearm, fist,
+                    (strand == 0 ? 0.092F : 0.066F) * Math.min(1.0F, wrapProg * 1.15F),
+                    0.028F * wrapProg,
+                    wrapProg,
+                    0.022F, 8.0F, time * 10.0F + strand * Mth.PI,
+                    strand == 0 ? 1.85F : -1.65F,
+                    0.14F,
+                    strand * Mth.PI + time * 3.0F,
+                    0.20F, 0.35F, 0.0F
+                );
+            }
+        }
+
+        if (extendProg > 0.02F) {
+            WA.set(fist)
+                .fma(reach * extendProg, forward)
+                .fma(sideSpread * extendProg, right);
+            WA.y += 0.08F * Mth.sin(extendProg * Mth.PI);
+
+            WB.set(forearm).lerp(WA, 0.34F).fma(sideSpread * 0.4F, right);
+            WC.set(forearm).lerp(WA, 0.72F).fma(-sideSpread * 0.2F, right);
+
+            emitBraidedTentacle(
+                consumer, poseMat, normalMat, packedLight,
+                forearm, WB, WC, WA,
+                baseRadius * Math.min(1.0F, extendProg * 1.25F),
+                0.02F,
+                extendProg,
+                0.085F, 9.0F, time * 13.0F,
+                2.4F, 0.22F, 0.42F, swellTip,
+                3, 0.82F
+            );
+        }
+    }
+
+    private static void emitBraidedTentacle(
+        VertexConsumer consumer,
+        Matrix4f poseMat,
+        Matrix3f normalMat,
+        int packedLight,
+        Vector3f p0,
+        Vector3f p1,
+        Vector3f p2,
+        Vector3f p3,
+        float baseRadius,
+        float tipRadius,
+        float progress,
+        float waveAmp,
+        float waveFreq,
+        float wavePhase,
+        float twistTurns,
+        float ridgeAmp,
+        float taperPower,
+        float swellTip,
+        int strands,
+        float braidSpread
+    ) {
+        emitBezierTentacle(
+            consumer, poseMat, normalMat, packedLight,
+            p0, p1, p2, p3,
+            baseRadius, tipRadius, progress,
+            waveAmp, waveFreq, wavePhase,
+            0.0F, 0.0F, 0.0F,
+            ridgeAmp, taperPower, swellTip
+        );
+        for (int i = 0; i < strands; i++) {
+            float dir = (i % 2 == 0) ? 1.0F : -1.0F;
+            emitBezierTentacle(
+                consumer, poseMat, normalMat, packedLight,
+                p0, p1, p2, p3,
+                baseRadius * 0.56F, tipRadius * 0.75F, progress,
+                waveAmp, waveFreq, wavePhase,
+                twistTurns * dir,
+                baseRadius * braidSpread,
+                (i / (float) strands) * Mth.TWO_PI + wavePhase * 0.35F,
+                0.18F, taperPower, swellTip
+            );
         }
     }
 
@@ -164,11 +872,13 @@ public class SymbioteTentacleRenderer {
         float fx,
         float fy,
         float fz,
-        Vector3f modelPoint
+        float mx,
+        float my,
+        float mz
     ) {
         Matrix4f mat = boneMatrices.get(boneName);
         if (mat != null) {
-            Vector3f v = new Vector3f(modelPoint);
+            Vector3f v = new Vector3f(mx, my, mz);
             mat.transformPosition(v);
             return v;
         }
@@ -185,10 +895,17 @@ public class SymbioteTentacleRenderer {
         Vector3f p2,
         Vector3f p3,
         float baseRadius,
+        float tipRadius,
         float progress,
         float waveAmp,
         float waveFreq,
-        float wavePhase
+        float wavePhase,
+        float twistTurns,
+        float twistAmp,
+        float twistPhase,
+        float ridgeAmp,
+        float taperPower,
+        float swellTip
     ) {
         float prog = Mth.clamp(progress, 0.01F, 1.0F);
         for (int s = 0; s <= SEGMENTS; s++) {
@@ -220,7 +937,7 @@ public class SymbioteTentacleRenderer {
                 TAN.set(p3).sub(p0);
             }
             if (TAN.lengthSquared() < 1e-7F) {
-                TAN.set(0, 0, -1);
+                TAN.set(0.0F, 0.0F, -1.0F);
             } else {
                 TAN.normalize();
             }
@@ -242,31 +959,55 @@ public class SymbioteTentacleRenderer {
             }
             PREV_TAN.set(TAN);
 
-            float env = Mth.sin(uRaw * Mth.PI) * (0.35F + 0.65F * uRaw);
-            PT.fma(Mth.sin(uRaw * waveFreq - wavePhase) * waveAmp * env, NORMAL);
-            PT.fma(Mth.cos(uRaw * waveFreq * 0.85F - wavePhase * 1.3F) * waveAmp * 0.55F * env, BINORMAL);
+            float env = Mth.sin(uRaw * Mth.PI) * (0.3F + 0.7F * uRaw);
+            float waveN = Mth.sin(uRaw * waveFreq - wavePhase) * waveAmp * env;
+            float waveB = Mth.cos(uRaw * waveFreq * 0.85F - wavePhase * 1.25F) * waveAmp * 0.58F * env;
 
-            float rad = Math.max(0.006F, baseRadius * (float) Math.pow(1.0F - uRaw, 0.72) * (1.0F + 0.15F * Mth.sin(uRaw * 16.0F - wavePhase)));
+            float helixN = 0.0F;
+            float helixB = 0.0F;
+            if (twistAmp > 0.0F && twistTurns != 0.0F) {
+                float hAngle = uRaw * twistTurns * Mth.TWO_PI + twistPhase;
+                float hEnv = Mth.sin((float) Math.pow(uRaw, 0.7) * Mth.PI);
+                helixN = Mth.cos(hAngle) * twistAmp * hEnv;
+                helixB = Mth.sin(hAngle) * twistAmp * hEnv;
+            }
+
+            PT.fma(waveN + helixN, NORMAL);
+            PT.fma(waveB + helixB, BINORMAL);
+
+            float taper = (float) Math.pow(Math.max(0.001F, 1.0F - uRaw), taperPower);
+            float swell = 1.0F;
+            if (swellTip > 0.0F) {
+                float du = (uRaw - 0.74F) / 0.18F;
+                swell = 1.0F + swellTip * (float) Math.exp(-(du * du));
+            }
+            float pulse = 1.0F + 0.16F * Mth.sin(uRaw * 18.0F - wavePhase * 1.2F);
+            float rad = Math.max(tipRadius, baseRadius * taper * pulse * swell);
+
             int baseIdx = s * RADIAL;
             for (int r = 0; r < RADIAL; r++) {
                 float theta = (r / (float) RADIAL) * Mth.TWO_PI;
                 float cosT = Mth.cos(theta);
                 float sinT = Mth.sin(theta);
+
+                float ridge = 1.0F + ridgeAmp * Mth.sin(theta * 3.0F + uRaw * 12.0F - wavePhase * 0.5F);
+                float rr = rad * ridge;
+
                 float nx = NORMAL.x * cosT + BINORMAL.x * sinT;
                 float ny = NORMAL.y * cosT + BINORMAL.y * sinT;
                 float nz = NORMAL.z * cosT + BINORMAL.z * sinT;
 
                 int idx = baseIdx + r;
-                RING_X[idx] = PT.x + nx * rad;
-                RING_Y[idx] = PT.y + ny * rad;
-                RING_Z[idx] = PT.z + nz * rad;
+                RING_X[idx] = PT.x + nx * rr;
+                RING_Y[idx] = PT.y + ny * rr;
+                RING_Z[idx] = PT.z + nz * rr;
                 RING_NX[idx] = nx;
                 RING_NY[idx] = ny;
                 RING_NZ[idx] = nz;
             }
         }
 
-        // Emit QUADS to VertexConsumer
+        // Emit QUADS to VertexConsumer (RenderType.entitySolid requires 4-vertex quads)
         for (int s = 0; s < SEGMENTS; s++) {
             int r0 = s * RADIAL;
             int r1 = (s + 1) * RADIAL;
@@ -282,9 +1023,9 @@ public class SymbioteTentacleRenderer {
                 float u1 = (r + 1) / (float) RADIAL;
 
                 emitVertex(consumer, poseMat, normalMat, packedLight, a, u0, v0);
-                emitVertex(consumer, poseMat, normalMat, packedLight, c, u0, v1);
-                emitVertex(consumer, poseMat, normalMat, packedLight, d, u1, v1);
                 emitVertex(consumer, poseMat, normalMat, packedLight, b, u1, v0);
+                emitVertex(consumer, poseMat, normalMat, packedLight, d, u1, v1);
+                emitVertex(consumer, poseMat, normalMat, packedLight, c, u0, v1);
             }
         }
     }
@@ -299,7 +1040,7 @@ public class SymbioteTentacleRenderer {
         float v
     ) {
         consumer.vertex(poseMat, RING_X[idx], RING_Y[idx], RING_Z[idx])
-            .color(20, 22, 28, 255)
+            .color(225, 230, 242, 255)
             .uv(u, v)
             .overlayCoords(OverlayTexture.NO_OVERLAY)
             .uv2(packedLight)

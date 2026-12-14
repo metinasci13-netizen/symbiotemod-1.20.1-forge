@@ -22,6 +22,14 @@ public class KeyBindings {
         CATEGORY
     );
 
+    public static final KeyMapping KEY_PUNCH_HEAVY = new KeyMapping(
+        "key.symbiotemod.punch_heavy",
+        KeyConflictContext.IN_GAME,
+        InputConstants.Type.KEYSYM,
+        GLFW.GLFW_KEY_R,
+        CATEGORY
+    );
+
     public static final KeyMapping KEY_STRIKE = new KeyMapping(
         "key.symbiotemod.strike",
         KeyConflictContext.IN_GAME,
@@ -46,11 +54,30 @@ public class KeyBindings {
         CATEGORY
     );
 
+    public static final KeyMapping KEY_YANK = new KeyMapping(
+        "key.symbiotemod.yank",
+        KeyConflictContext.IN_GAME,
+        InputConstants.Type.KEYSYM,
+        GLFW.GLFW_KEY_Z,
+        CATEGORY
+    );
+
+    public static final KeyMapping KEY_TEMPEST = new KeyMapping(
+        "key.symbiotemod.tempest",
+        KeyConflictContext.IN_GAME,
+        InputConstants.Type.KEYSYM,
+        GLFW.GLFW_KEY_X,
+        CATEGORY
+    );
+
     @SubscribeEvent
     public static void registerKeys(RegisterKeyMappingsEvent event) {
         event.register(KEY_SURGE);
+        event.register(KEY_PUNCH_HEAVY);
         event.register(KEY_STRIKE);
         event.register(KEY_GRAB);
         event.register(KEY_SLAM);
+        event.register(KEY_YANK);
+        event.register(KEY_TEMPEST);
     }
 }

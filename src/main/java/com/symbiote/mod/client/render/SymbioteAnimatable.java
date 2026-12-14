@@ -21,9 +21,12 @@ public class SymbioteAnimatable implements GeoAnimatable {
     private static final RawAnimation ANIM_COMBO_1 = RawAnimation.begin().thenPlayAndHold("animation.symbiote.combo_1");
     private static final RawAnimation ANIM_COMBO_2 = RawAnimation.begin().thenPlayAndHold("animation.symbiote.combo_2");
     private static final RawAnimation ANIM_COMBO_3 = RawAnimation.begin().thenPlayAndHold("animation.symbiote.combo_3");
+    private static final RawAnimation ANIM_PUNCH_HEAVY = RawAnimation.begin().thenPlayAndHold("animation.symbiote.punch_heavy");
     private static final RawAnimation ANIM_STRIKE = RawAnimation.begin().thenPlayAndHold("animation.symbiote.strike");
     private static final RawAnimation ANIM_GRAB = RawAnimation.begin().thenPlayAndHold("animation.symbiote.grab");
     private static final RawAnimation ANIM_SLAM = RawAnimation.begin().thenPlayAndHold("animation.symbiote.slam");
+    private static final RawAnimation ANIM_YANK = RawAnimation.begin().thenPlayAndHold("animation.symbiote.yank");
+    private static final RawAnimation ANIM_TEMPEST = RawAnimation.begin().thenPlayAndHold("animation.symbiote.tempest");
 
     private final AnimatableInstanceCache cache = GeckoLibUtil.createInstanceCache(this);
 
@@ -99,9 +102,12 @@ public class SymbioteAnimatable implements GeoAnimatable {
             case COMBO_1 -> { return state.setAndContinue(ANIM_COMBO_1); }
             case COMBO_2 -> { return state.setAndContinue(ANIM_COMBO_2); }
             case COMBO_3 -> { return state.setAndContinue(ANIM_COMBO_3); }
+            case PUNCH_HEAVY -> { return state.setAndContinue(ANIM_PUNCH_HEAVY); }
             case STRIKE -> { return state.setAndContinue(ANIM_STRIKE); }
             case GRAB -> { return state.setAndContinue(ANIM_GRAB); }
             case SLAM -> { return state.setAndContinue(ANIM_SLAM); }
+            case YANK -> { return state.setAndContinue(ANIM_YANK); }
+            case TEMPEST -> { return state.setAndContinue(ANIM_TEMPEST); }
             default -> {
                 return state.setAndContinue(moving ? ANIM_WALK : ANIM_IDLE);
             }

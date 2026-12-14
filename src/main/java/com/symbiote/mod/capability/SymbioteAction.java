@@ -2,13 +2,16 @@ package com.symbiote.mod.capability;
 
 public enum SymbioteAction {
     NONE(0),
-    SURGE(15),
-    COMBO_1(8),
-    COMBO_2(8),
-    COMBO_3(12),
-    STRIKE(15),
-    GRAB(29),
-    SLAM(23);
+    SURGE(22),
+    COMBO_1(15),
+    COMBO_2(16),
+    COMBO_3(21),
+    PUNCH_HEAVY(25),
+    STRIKE(22),
+    GRAB(38),
+    SLAM(30),
+    YANK(41),
+    TEMPEST(29);
 
     public final int durationTicks;
 
